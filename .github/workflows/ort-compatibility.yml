@@ -1,0 +1,30 @@
+name: ORT Compatibility Check
+
+on:
+  push:
+    paths:
+      - "requirements*.txt"
+      - "pyproject.toml"
+      - "models/**"
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        ort-version: ["1.17.3", "1.18.1"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install ORT ${{ matrix.ort-version }}
+        run: |
+          pip install onnxruntime==${{ matrix.ort-version }} onnx numpy
+
+      - name: Run compatibility tests
+        run: pytest tests/test_ort_compat.py -v
