@@ -1,0 +1,16 @@
+
+
+@task(10)
+def detect_and_log(self) -> None:
+    image_path = random.choice(IMAGE_FILES)
+    with open(image_path, "rb") as f:
+        resp = self.client.post(
+            "/detect",
+            files={"file": (os.path.basename(image_path), f, "image/jpeg")},
+            name="/detect",
+        )
+    if resp.ok:
+        data = resp.json()
+        inference_ms = data.get("inference_ms", 0)
+        # inference_ms가 전체 지연의 80% 이상이면 ORT가 병목
+        print(f"inference: {inference_ms:.1f}ms / total: {resp.elapsed.total_seconds() * 1000:.1f}ms")
