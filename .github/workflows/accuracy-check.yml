@@ -1,0 +1,29 @@
+name: Accuracy Regression Check
+
+on:
+  schedule:
+    - cron: "0 2 * * *"   # 매일 새벽 2시
+  push:
+    paths:
+      - "models/**"
+
+jobs:
+  accuracy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install onnxruntime numpy pytest
+
+      - name: Run accuracy test
+        id: acc_test
+        run: pytest tests/test_quantization_accuracy.py -v
+        continue-on-error: true
+
+      - name: Notify Slack on failure
+        if: steps.acc_test.outcome == 'failure'
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+        run: python scripts/notify_regression.py
