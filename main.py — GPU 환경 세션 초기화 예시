@@ -1,0 +1,7 @@
+
+
+providers = [
+    ("CUDAExecutionProvider", {"device_id": 0}),
+    "CPUExecutionProvider",  # 폴백
+]
+session = ort.InferenceSession("models/yolov8n.onnx", providers=providers)
