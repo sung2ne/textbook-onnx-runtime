@@ -1,79 +1,42 @@
-from contextlib import asynccontextmanager
-from typing import AsyncGenerator
-import time
-
-import numpy as np
-import onnxruntime as ort
-from fastapi import FastAPI, File, HTTPException, Request, UploadFile
-from pydantic import BaseModel, Field
 
 
-class BoundingBox(BaseModel):
-    x1: float = Field(..., description="왼쪽 상단 x 좌표 (픽셀)")
-    y1: float = Field(..., description="왼쪽 상단 y 좌표 (픽셀)")
-    x2: float = Field(..., description="오른쪽 하단 x 좌표 (픽셀)")
-    y2: float = Field(..., description="오른쪽 하단 y 좌표 (픽셀)")
+def _cxcywh_to_xyxy(boxes: np.ndarray) -> np.ndarray:
+    """(cx, cy, w, h) 형식을 (x1, y1, x2, y2)로 변환합니다."""
+    out = np.empty_like(boxes)
+    out[:, 0] = boxes[:, 0] - boxes[:, 2] / 2  # x1
+    out[:, 1] = boxes[:, 1] - boxes[:, 3] / 2  # y1
+    out[:, 2] = boxes[:, 0] + boxes[:, 2] / 2  # x2
+    out[:, 3] = boxes[:, 1] + boxes[:, 3] / 2  # y2
+    return out
 
 
-class Detection(BaseModel):
-    bbox: BoundingBox
-    confidence: float = Field(..., ge=0.0, le=1.0)
-    class_id: int = Field(..., ge=0)
-    class_name: str
+def _nms(boxes: np.ndarray, scores: np.ndarray, iou_threshold: float) -> list[int]:
+    """간단한 Greedy NMS (Non-Maximum Suppression)를 수행합니다."""
+    x1 = boxes[:, 0]
+    y1 = boxes[:, 1]
+    x2 = boxes[:, 2]
+    y2 = boxes[:, 3]
+    areas = (x2 - x1) * (y2 - y1)
 
+    order = scores.argsort()[::-1]  # 점수 내림차순
+    keep = []
 
-class DetectResponse(BaseModel):
-    detections: list[Detection]
-    inference_ms: float
+    while order.size > 0:
+        i = order[0]
+        keep.append(int(i))
 
+        # 나머지 박스와 IoU 계산
+        xx1 = np.maximum(x1[i], x1[order[1:]])
+        yy1 = np.maximum(y1[i], y1[order[1:]])
+        xx2 = np.minimum(x2[i], x2[order[1:]])
+        yy2 = np.minimum(y2[i], y2[order[1:]])
 
-@asynccontextmanager
-async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
-    session = ort.InferenceSession(
-        "models/yolov8n.onnx",
-        providers=["CPUExecutionProvider"],
-    )
-    app.state.session = session
-    app.state.input_name = session.get_inputs()[0].name
-    app.state.output_name = session.get_outputs()[0].name
-    yield
+        w = np.maximum(0.0, xx2 - xx1)
+        h = np.maximum(0.0, yy2 - yy1)
+        inter = w * h
 
+        iou = inter / (areas[i] + areas[order[1:]] - inter + 1e-6)
+        remaining = np.where(iou <= iou_threshold)[0]
+        order = order[remaining + 1]
 
-app = FastAPI(title="YOLOv8 Detection API", version="1.0.0", lifespan=lifespan)
-
-
-@app.get("/health")
-async def health(request: Request) -> dict:
-    session = request.app.state.session
-    return {"status": "ok", "model": "yolov8n", "providers": session.get_providers()}
-
-
-@app.post("/detect", response_model=DetectResponse)
-async def detect(
-    request: Request,
-    file: UploadFile = File(...),
-) -> DetectResponse:
-    if file.content_type not in {"image/jpeg", "image/png"}:
-        raise HTTPException(status_code=415, detail=f"지원하지 않는 형식: {file.content_type}")
-
-    image_bytes = await file.read()
-    session = request.app.state.session
-    input_name = request.app.state.input_name
-    output_name = request.app.state.output_name
-
-    input_tensor = _preprocess(image_bytes)
-
-    start = time.perf_counter()
-    raw_output = session.run([output_name], {input_name: input_tensor})[0]
-    inference_ms = (time.perf_counter() - start) * 1000
-
-    detections = _postprocess(raw_output)
-    return DetectResponse(detections=detections, inference_ms=round(inference_ms, 2))
-
-
-def _preprocess(image_bytes: bytes) -> np.ndarray:
-    raise NotImplementedError("Ch 03에서 구현합니다.")
-
-
-def _postprocess(raw_output: np.ndarray) -> list[Detection]:
-    raise NotImplementedError("Ch 03에서 구현합니다.")
+    return keep
